@@ -1,0 +1,202 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: agrihub-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-agrihub}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agrihub_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-agrihub}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - agrihub-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agrihub"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: agrihub-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-admin}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-admin123}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    networks:
+      - agrihub-network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  users-service:
+    build:
+      context: .
+      dockerfile: services/users-service/Dockerfile
+    container_name: agrihub-users-service
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agrihub}:${POSTGRES_PASSWORD:-agrihub_pass}@postgres:5432/${POSTGRES_DB:-agrihub}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-admin}:${RABBITMQ_PASSWORD:-admin123}@rabbitmq:5672/
+      SERVICE_PORT: 8001
+    ports:
+      - "8001:8001"
+    networks:
+      - agrihub-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: >
+      sh -c "python /app/scripts/wait_for_db.py && 
+             alembic upgrade head && 
+             uvicorn main:app --host 0.0.0.0 --port 8001"
+
+  integrations-service:
+    build:
+      context: .
+      dockerfile: services/integrations-service/Dockerfile
+    container_name: agrihub-integrations-service
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agrihub}:${POSTGRES_PASSWORD:-agrihub_pass}@postgres:5432/${POSTGRES_DB:-agrihub}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-admin}:${RABBITMQ_PASSWORD:-admin123}@rabbitmq:5672/
+      SERVICE_PORT: 8002
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
+    ports:
+      - "8002:8002"
+    networks:
+      - agrihub-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: >
+      sh -c "python /app/scripts/wait_for_db.py && 
+             alembic upgrade head && 
+             uvicorn main:app --host 0.0.0.0 --port 8002"
+
+  integrations-consumer:
+    build:
+      context: .
+      dockerfile: services/integrations-service/Dockerfile
+    container_name: agrihub-integrations-consumer
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agrihub}:${POSTGRES_PASSWORD:-agrihub_pass}@postgres:5432/${POSTGRES_DB:-agrihub}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-admin}:${RABBITMQ_PASSWORD:-admin123}@rabbitmq:5672/
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
+    networks:
+      - agrihub-network
+    depends_on:
+      - integrations-service
+    command: python main_consumer.py
+    restart: unless-stopped
+
+  irrigation-service:
+    build:
+      context: .
+      dockerfile: services/irrigation-service/Dockerfile
+    container_name: agrihub-irrigation-service
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agrihub}:${POSTGRES_PASSWORD:-agrihub_pass}@postgres:5432/${POSTGRES_DB:-agrihub}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-admin}:${RABBITMQ_PASSWORD:-admin123}@rabbitmq:5672/
+      SERVICE_PORT: 8003
+    ports:
+      - "8003:8003"
+    networks:
+      - agrihub-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: >
+      sh -c "python /app/scripts/wait_for_db.py && 
+             alembic upgrade head && 
+             uvicorn main:app --host 0.0.0.0 --port 8003"
+
+  fieldwork-service:
+    build:
+      context: .
+      dockerfile: services/fieldwork-service/Dockerfile
+    container_name: agrihub-fieldwork-service
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agrihub}:${POSTGRES_PASSWORD:-agrihub_pass}@postgres:5432/${POSTGRES_DB:-agrihub}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-admin}:${RABBITMQ_PASSWORD:-admin123}@rabbitmq:5672/
+      SERVICE_PORT: 8004
+    ports:
+      - "8004:8004"
+    networks:
+      - agrihub-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: >
+      sh -c "python /app/scripts/wait_for_db.py && 
+             alembic upgrade head && 
+             uvicorn main:app --host 0.0.0.0 --port 8004"
+
+  fertilization-service:
+    build:
+      context: .
+      dockerfile: services/fertilization-service/Dockerfile
+    container_name: agrihub-fertilization-service
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-agrihub}:${POSTGRES_PASSWORD:-agrihub_pass}@postgres:5432/${POSTGRES_DB:-agrihub}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-admin}:${RABBITMQ_PASSWORD:-admin123}@rabbitmq:5672/
+      SERVICE_PORT: 8005
+    ports:
+      - "8005:8005"
+    networks:
+      - agrihub-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    command: >
+      sh -c "python /app/scripts/wait_for_db.py && 
+             alembic upgrade head && 
+             uvicorn main:app --host 0.0.0.0 --port 8005"
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    container_name: agrihub-api-gateway
+    environment:
+      USERS_SERVICE_URL: http://users-service:8001
+      INTEGRATIONS_SERVICE_URL: http://integrations-service:8002
+      IRRIGATION_SERVICE_URL: http://irrigation-service:8003
+      FIELDWORK_SERVICE_URL: http://fieldwork-service:8004
+      FERTILIZATION_SERVICE_URL: http://fertilization-service:8005
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-admin}:${RABBITMQ_PASSWORD:-admin123}@rabbitmq:5672/
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-your-secret-key-change-in-production}
+    ports:
+      - "8000:8000"
+    networks:
+      - agrihub-network
+    depends_on:
+      - users-service
+      - integrations-service
+      - irrigation-service
+      - fieldwork-service
+      - fertilization-service
+    command: uvicorn main:app --host 0.0.0.0 --port 8000
+
+networks:
+  agrihub-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
